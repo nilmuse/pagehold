@@ -1,15 +1,54 @@
 {
   "name": "pagehold",
-  "version": "0.0.1",
-  "description": "Lightweight page scroll locking utility",
+  "version": "0.1.0-dev.1",
+  "description": "A minimal scroll-lock library designed to preserve native scrolling behavior",
   "type": "module",
-  "main": "index.js",
-  "files": ["index.js", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "packageManager": "npm@10.9.3",
+  "engines": { "node": ">=20.19.0" },
+  "scripts": {
+    "clean": "rimraf dist",
+    "build": "tsdown",
+    "lint": "biome check src tests tsdown.config.ts",
+    "lint:fix": "biome check --write src tests tsdown.config.ts",
+    "format": "biome format --write src tests tsdown.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test:smoke": "node --test \"tests/**/*.js\"",
+    "test:browser": "node --test tests/browser.mjs",
+    "pack:check": "npm pack --dry-run && publint && attw --pack . --profile node16",
+    "verify": "npm run lint && npm run typecheck && npm run build && npm run test:smoke && npm run pack:check",
+    "prepublishOnly": "npm run clean && npm run verify"
+  },
+  "source": "src/index.ts",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+      "require": { "types": "./dist/index.d.cts", "default": "./dist/index.cjs" }
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "publishConfig": { "access": "public" },
   "keywords": ["scroll", "lock", "scroll-lock", "modal", "dom"],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nilmuse/pagehold.git"
   },
   "author": "Maxim <m@nilmuse.com>",
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.3",
+    "@biomejs/biome": "2.4.16",
+    "@nilmuse/biome-config": "^0.1.3",
+    "@nilmuse/tsconfig-base": "^0.1.3",
+    "@nilmuse/tsdown-config": "^0.1.3",
+    "@types/node": "25.9.2",
+    "playwright": "1.62.1",
+    "publint": "^0.3.21",
+    "rimraf": "6.1.3",
+    "tsdown": "0.22.3",
+    "typescript": "6.0.3"
+  }
 }
