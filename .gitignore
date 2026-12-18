@@ -5,3 +5,6 @@
 [Cc][Hh][Aa][Nn][Gg][Ee][Ll][Oo][Gg].[Mm][Dd]
 [Bb][Ee][Nn][Cc][Hh][Mm][Aa][Rr][Kk][Ss]/
 [Ee][Xx][Aa][Mm][Pp][Ll][Ee][Ss]/
+/node_modules/
+/dist/
+/.tmp/
