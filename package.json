@@ -1,10 +1,10 @@
 {
   "name": "pagehold",
-  "version": "0.1.0-dev.1",
-  "description": "A minimal scroll-lock library designed to preserve native scrolling behavior",
+  "version": "0.1.0-dev.2",
+  "description": "Minimal CSS-first scroll lock for modern browsers with native scrolling and independent lock owners.",
   "type": "module",
   "sideEffects": false,
-  "packageManager": "npm@10.9.3",
+  "packageManager": "npm@11.16.0",
   "engines": { "node": ">=20.19.0" },
   "scripts": {
     "clean": "rimraf dist",
@@ -19,7 +19,6 @@
     "verify": "npm run lint && npm run typecheck && npm run build && npm run test:smoke && npm run pack:check",
     "prepublishOnly": "npm run clean && npm run verify"
   },
-  "source": "src/index.ts",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -31,11 +30,29 @@
   },
   "files": ["dist", "README.md", "LICENSE"],
   "publishConfig": { "access": "public" },
-  "keywords": ["scroll", "lock", "scroll-lock", "modal", "dom"],
+  "keywords": [
+    "scroll",
+    "scroll-lock",
+    "scrolllock",
+    "body-scroll-lock",
+    "page-scroll-lock",
+    "prevent-scroll",
+    "disable-scroll",
+    "scroll-blocking",
+    "native-scroll",
+    "overscroll",
+    "scroll-chaining",
+    "modal",
+    "dialog",
+    "drawer",
+    "overlay"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nilmuse/pagehold.git"
   },
+  "homepage": "https://github.com/nilmuse/pagehold#readme",
+  "bugs": { "url": "https://github.com/nilmuse/pagehold/issues" },
   "author": "Maxim <m@nilmuse.com>",
   "license": "MIT",
   "devDependencies": {

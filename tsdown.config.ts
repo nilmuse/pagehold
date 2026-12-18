@@ -1,3 +1,3 @@
 import { defineLibrary } from '@nilmuse/tsdown-config';
 
-export default defineLibrary();
+export default defineLibrary({ dts: { sourcemap: true } });

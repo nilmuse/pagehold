@@ -17,12 +17,16 @@ const SCROLL_KEYS = new Set([
   ' ',
   'Spacebar',
 ]);
-const STYLE_PROPERTIES = [
+const STYLE_PROPERTIES = new Set([
   'overflow-x',
   'overflow-y',
+  'overflow-inline',
+  'overflow-block',
   'overscroll-behavior-x',
   'overscroll-behavior-y',
-] as const;
+  'overscroll-behavior-inline',
+  'overscroll-behavior-block',
+]);
 
 function assertOwner(owner: object): void {
   if (owner === null || (typeof owner !== 'object' && typeof owner !== 'function')) {
@@ -109,15 +113,20 @@ export function createScrollLock(document: Document): ScrollLock {
 
   function activate(): void {
     const style = root.style;
-    const saved = STYLE_PROPERTIES.map(
-      (name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const,
-    );
+    // Physical and logical declarations compete in their CSSOM order.
+    const saved = Array.from(style)
+      .filter((name) => STYLE_PROPERTIES.has(name))
+      .map(
+        (name) => [name, style.getPropertyValue(name), style.getPropertyPriority(name)] as const,
+      );
     const abort = new view.AbortController();
     const restoreStyle = (): void => {
+      for (const name of STYLE_PROPERTIES) style.removeProperty(name);
       for (const [name, value, priority] of saved) style.setProperty(name, value, priority);
     };
 
     try {
+      for (const name of STYLE_PROPERTIES) style.removeProperty(name);
       style.setProperty('overflow', 'hidden', 'important');
       style.setProperty('overscroll-behavior', 'none', 'important');
       const options = { capture: true, passive: false, signal: abort.signal };
