@@ -39,6 +39,8 @@ test('all declared runtime, declaration and source-map files exist', async () =>
     'index.cjs',
     'index.d.ts',
     'index.d.cts',
+    'index.d.ts.map',
+    'index.d.cts.map',
     'index.js.map',
     'index.cjs.map',
   ]) {
@@ -46,6 +48,18 @@ test('all declared runtime, declaration and source-map files exist', async () =>
   }
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(Object.keys(manifest.dependencies ?? {}).length, 0);
+});
+
+test('every emitted sourceMappingURL resolves to a packaged map', async () => {
+  for (const name of ['index.js', 'index.cjs', 'index.d.ts', 'index.d.cts']) {
+    const url = new URL(`../dist/${name}`, import.meta.url);
+    const code = await readFile(url, 'utf8');
+    const reference = code.match(/\/\/# sourceMappingURL=(.+)/);
+    assert.ok(reference, `${name} has a source map`);
+    const map = JSON.parse(await readFile(new URL(reference[1].trim(), url), 'utf8'));
+    assert.equal(map.version, 3);
+    assert.ok(map.sources.length > 0);
+  }
 });
 
 function legacyTrace(lock) {

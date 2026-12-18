@@ -36,7 +36,9 @@ const html = `<!doctype html><html><head><style>
 for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',')) {
   assert.ok(browsers[name], `Unknown browser: ${name}`);
   test(name, { timeout: 120_000 }, async (t) => {
-    const browser = await browsers[name].launch();
+    const browser = await browsers[name].launch(
+      name === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {},
+    );
     const context = await browser.newContext({ viewport: { width: 900, height: 700 } });
     await context.route('http://pagehold.test/**', (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -47,7 +49,7 @@ for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',
     });
 
     async function run(title, check) {
-      await t.test(title, async () => {
+      await t.test(title, async (t) => {
         const page = await context.newPage();
         try {
           await page.goto('http://pagehold.test/');
@@ -74,15 +76,19 @@ for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',
                 'overflow',
                 'overflow-x',
                 'overflow-y',
+                'overflow-inline',
+                'overflow-block',
                 'overscroll-behavior',
                 'overscroll-behavior-x',
                 'overscroll-behavior-y',
+                'overscroll-behavior-inline',
+                'overscroll-behavior-block',
               ].map((property) => [
                 document.documentElement.style.getPropertyValue(property),
                 document.documentElement.style.getPropertyPriority(property),
               ]);
           });
-          await check(page);
+          await check(page, t);
         } finally {
           await page.close();
         }
@@ -311,13 +317,81 @@ for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',
       );
 
       await run(
+        'physical and logical declarations retain computed semantics and cascade order',
+        async (page, t) => {
+          const failures = await page.evaluate(() => {
+            const root = document.documentElement;
+            const style = root.style;
+            const failures = [];
+            for (const group of ['overflow', 'overscroll-behavior']) {
+              if (!CSS.supports(`${group}-inline`, 'auto')) continue;
+              const logicalValue = group === 'overflow' ? 'scroll' : 'contain';
+              const lockedValue = group === 'overflow' ? 'hidden' : 'none';
+              const properties = ['x', 'y', 'inline', 'block'].map((axis) => `${group}-${axis}`);
+              const computed = () =>
+                properties.map((property) => getComputedStyle(root).getPropertyValue(property));
+              for (const writingMode of ['horizontal-tb', 'vertical-rl', 'vertical-lr']) {
+                for (const initial of [
+                  '',
+                  `${group}-x:auto!important;${group}-inline:${logicalValue}!important`,
+                  `${group}-y:auto!important;${group}-block:${logicalValue}!important`,
+                  `${group}-inline:${logicalValue}!important;${group}-x:auto!important`,
+                  `${group}-block:${logicalValue}!important;${group}-y:auto!important`,
+                  `${group}:auto!important;${group}-inline:${logicalValue}!important`,
+                  `${group}-block:${logicalValue};${group}:auto!important`,
+                  `${group}-x:auto;${group}-inline:${logicalValue}!important;${group}-y:auto!important;${group}-block:${logicalValue}`,
+                ]) {
+                  style.cssText = initial;
+                  style.writingMode = writingMode;
+                  const before = computed();
+                  lock.lock(owner);
+                  const active = computed();
+                  style.color = 'blue';
+                  style.setProperty('--external', 'retained');
+                  lock.unlock(owner);
+                  const after = computed();
+                  if (
+                    active.some((value) => value !== lockedValue) ||
+                    JSON.stringify(before) !== JSON.stringify(after) ||
+                    style.color !== 'blue' ||
+                    style.getPropertyValue('--external') !== 'retained'
+                  )
+                    failures.push({ group, writingMode, initial, before, active, after });
+                }
+              }
+              style.cssText = `${group}-x:auto!important;${group}-inline:${logicalValue}!important`;
+              style.writingMode = 'vertical-rl';
+              const expected = computed();
+              style.writingMode = 'horizontal-tb';
+              lock.lock(owner);
+              style.writingMode = 'vertical-rl';
+              lock.unlock(owner);
+              if (JSON.stringify(computed()) !== JSON.stringify(expected))
+                failures.push({
+                  group,
+                  phase: 'writing-mode changed',
+                  expected,
+                  after: computed(),
+                });
+            }
+            return failures;
+          });
+          assert.deepEqual(failures, []);
+          if (!(await page.evaluate(() => CSS.supports('overscroll-behavior-inline', 'auto'))))
+            t.diagnostic(
+              'Logical overscroll restoration is not asserted: this engine lacks support.',
+            );
+        },
+      );
+
+      await run(
         'first acquisition rolls back CSS and listeners when setup throws',
         async (page) => {
           assert.equal(
             await page.evaluate(() => {
               const style = document.documentElement.style;
               style.cssText =
-                'overflow-x:clip;overflow-y:scroll!important;overscroll-behavior:contain';
+                'overflow-x:clip;overflow-inline:scroll!important;overflow-y:scroll!important;overscroll-behavior:contain;overscroll-behavior-block:none!important';
               const before = JSON.stringify(styles());
               for (const failure of ['style', 'listener']) {
                 const setProperty = style.setProperty;
@@ -540,6 +614,199 @@ for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',
           assert.equal(await page.evaluate(() => window.scrollY), 900);
         },
       );
+
+      await run(
+        'nested areas contain real wheel scrolling on both axes and at both boundaries',
+        async (page, t) => {
+          await page.evaluate(() => {
+            document.body.style.minWidth = '5000px';
+            inner.firstElementChild.style.width = '1200px';
+            window.scrollTo(400, 500);
+            lock.lock(owner, outer);
+            lock.lock(secondOwner, inner);
+          });
+          const containment = await page.evaluate(() =>
+            CSS.supports('overscroll-behavior', 'contain'),
+          );
+          if (!containment)
+            t.diagnostic(
+              'Native nested containment is not asserted: this engine lacks overscroll-behavior.',
+            );
+          await page.mouse.move(70, 70);
+          await page.mouse.wheel(120, 0);
+          await page.waitForFunction(() => inner.scrollLeft > 0);
+          await page.mouse.wheel(0, 120);
+          await page.waitForFunction(() => inner.scrollTop > 0);
+          for (const end of [false, true]) {
+            await page.evaluate((end) => {
+              inner.scrollTop = end ? inner.scrollHeight : 0;
+              inner.scrollLeft = end ? inner.scrollWidth : 0;
+              outer.scrollTop = 0;
+              outer.scrollLeft = 0;
+            }, end);
+            const before = await page.evaluate(() => [inner.scrollLeft, inner.scrollTop]);
+            await page.mouse.wheel(end ? 180 : -180, 0);
+            await page.mouse.wheel(0, end ? 180 : -180);
+            await page.waitForTimeout(150);
+            assert.deepEqual(
+              await page.evaluate(() => [inner.scrollLeft, inner.scrollTop]),
+              before,
+            );
+            if (containment)
+              assert.deepEqual(
+                await page.evaluate(() => [outer.scrollLeft, outer.scrollTop]),
+                [0, 0],
+              );
+            assert.deepEqual(await page.evaluate(() => [scrollX, scrollY]), [400, 500]);
+          }
+          await page.mouse.move(400, 180);
+          await page.mouse.wheel(0, 180);
+          await page.waitForTimeout(150);
+          assert.equal(await page.evaluate(() => other.scrollTop), 0);
+        },
+      );
+
+      await run(
+        'short, long and dynamically resized areas keep the background in place',
+        async (page) => {
+          await page.evaluate(() => {
+            window.scrollTo(0, 500);
+            outer.replaceChildren(inner);
+            outer.style.height = 'auto';
+            outer.style.maxHeight = '260px';
+            inner.style.height = 'auto';
+            inner.style.maxHeight = '100px';
+            lock.lock(owner, outer);
+          });
+          await page.mouse.move(70, 70);
+          for (const height of ['60px', '1200px', '60px', '1200px']) {
+            await page.evaluate((height) => {
+              inner.firstElementChild.style.height = height;
+            }, height);
+            const short = height === '60px';
+            assert.equal(
+              await page.evaluate(() => inner.scrollHeight > inner.clientHeight),
+              !short,
+            );
+            await page.mouse.wheel(0, 180);
+            if (!short) await page.waitForFunction(() => inner.scrollTop > 0);
+            await page.waitForTimeout(150);
+            assert.equal(await page.evaluate(() => scrollY), 500);
+            assert.equal(await page.evaluate(() => outer.scrollTop), 0);
+            if (short) assert.equal(await page.evaluate(() => inner.scrollTop), 0);
+            await page.evaluate(() => {
+              inner.scrollTop = 0;
+            });
+            await page.mouse.wheel(0, -180);
+            await page.waitForTimeout(150);
+            assert.equal(await page.evaluate(() => scrollY), 500);
+          }
+        },
+      );
+
+      await run('portaled elements follow their actual DOM placement', async (page) => {
+        assert.deepEqual(
+          await page.evaluate(() => {
+            const portal = document.createElement('div');
+            outer.append(portal);
+            lock.lock(owner, outer);
+            const inside = wheel(portal);
+            other.append(portal);
+            return [inside, wheel(portal)];
+          }),
+          [false, true],
+        );
+      });
+
+      for (const mode of ['open', 'closed']) {
+        await run(
+          `${mode} shadow hosts inside and outside an area filter and scroll natively`,
+          async (page) => {
+            assert.deepEqual(
+              await page.evaluate((mode) => {
+                const makeScroller = (area) => {
+                  const host = document.createElement('div');
+                  area.replaceChildren(host);
+                  const shadow = host.attachShadow({ mode });
+                  shadow.innerHTML =
+                    '<div style="height:120px;width:180px;overflow:auto;overscroll-behavior:contain"><div style="height:1200px">Content</div></div>';
+                  return shadow.firstElementChild;
+                };
+                window.shadowInside = makeScroller(outer);
+                window.shadowOutside = makeScroller(other);
+                window.scrollTo(0, 500);
+                lock.lock(owner, outer);
+                let rejected = false;
+                try {
+                  lock.lock(secondOwner, shadowInside);
+                } catch (error) {
+                  rejected = error instanceof TypeError;
+                }
+                return [
+                  wheel(shadowInside, { composed: true }),
+                  wheel(shadowOutside, { composed: true }),
+                  rejected,
+                ];
+              }, mode),
+              [false, true, true],
+            );
+            await page.mouse.move(70, 70);
+            await page.mouse.wheel(0, 180);
+            await page.waitForFunction(() => shadowInside.scrollTop > 0);
+            await page.mouse.move(370, 70);
+            await page.mouse.wheel(0, 180);
+            await page.waitForTimeout(150);
+            assert.deepEqual(
+              await page.evaluate(() => [shadowOutside.scrollTop, scrollY]),
+              [0, 500],
+            );
+          },
+        );
+      }
+
+      await run('stable classic scrollbar gutter preserves document geometry', async (page, t) => {
+        const before = await page.evaluate(() => {
+          const root = document.documentElement;
+          return {
+            supported: CSS.supports('scrollbar-gutter', 'stable'),
+            gutter: innerWidth - root.clientWidth,
+            width: document.body.getBoundingClientRect().width,
+          };
+        });
+        if (!before.supported || before.gutter <= 0) {
+          t.skip('A supported classic document scrollbar is not available in this engine.');
+          return;
+        }
+        for (const locked of [true, false]) {
+          await page.evaluate((locked) => {
+            if (locked) lock.lock(owner);
+            else lock.unlock(owner);
+          }, locked);
+          assert.equal(
+            await page.evaluate(() => document.body.getBoundingClientRect().width),
+            before.width,
+          );
+        }
+      });
+
+      await run('a native nested scrollbar remains operable under lock', async (page, t) => {
+        const geometry = await page.evaluate(() => {
+          const rect = inner.getBoundingClientRect();
+          lock.lock(owner, outer);
+          return {
+            x: rect.right - 5,
+            y: rect.bottom - 15,
+            gutter: inner.offsetWidth - inner.clientWidth,
+          };
+        });
+        if (geometry.gutter <= 0) {
+          t.skip('This engine exposes no classic nested scrollbar.');
+          return;
+        }
+        await page.mouse.click(geometry.x, geometry.y);
+        await page.waitForFunction(() => inner.scrollTop > 0);
+        assert.equal(await page.evaluate(() => outer.scrollTop), 0);
+      });
 
       await run(
         'legacy API matches 0.0.1 in the real CSSOM with nested LIFO cleanup',
