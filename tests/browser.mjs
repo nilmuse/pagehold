@@ -48,6 +48,101 @@ for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',
       });
     });
 
+    async function clonePage(page) {
+      const baselinePage = await context.newPage();
+      await baselinePage.setContent(await page.content());
+      await baselinePage.evaluate(() => {
+        window.outer = document.getElementById('outer');
+        window.inner = document.getElementById('inner');
+        window.lastWheelEvent = null;
+        document.addEventListener(
+          'wheel',
+          (event) => {
+            window.lastWheelEvent = event;
+          },
+          { capture: true, passive: true },
+        );
+      });
+      return baselinePage;
+    }
+
+    async function observeWheel(page, deltaX, deltaY) {
+      const before = await page.evaluate(() => {
+        const rect = inner.getBoundingClientRect();
+        const point = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        const hit = document.elementFromPoint(point.x, point.y);
+        return {
+          positions: {
+            inner: [inner.scrollLeft, inner.scrollTop],
+            outer: [outer.scrollLeft, outer.scrollTop],
+            document: [scrollX, scrollY],
+          },
+          point,
+          hitInside: hit === inner || inner.contains(hit),
+        };
+      });
+      await page.evaluate(() => {
+        window.lastWheelEvent = null;
+      });
+      await page.mouse.move(before.point.x, before.point.y);
+      await page.mouse.wheel(deltaX, deltaY);
+      await page.waitForTimeout(120);
+      const after = await page.evaluate(() => ({
+        positions: {
+          inner: [inner.scrollLeft, inner.scrollTop],
+          outer: [outer.scrollLeft, outer.scrollTop],
+          document: [scrollX, scrollY],
+        },
+        wheelTarget: {
+          name: window.lastWheelEvent?.target.id || window.lastWheelEvent?.target.nodeName,
+          insideInner: Boolean(
+            window.lastWheelEvent && inner.contains(window.lastWheelEvent.target),
+          ),
+          defaultPrevented: window.lastWheelEvent?.defaultPrevented,
+        },
+      }));
+      return { before, after };
+    }
+
+    async function setScroll(page, state) {
+      await page.evaluate((state) => {
+        inner.scrollLeft = state.inner[0];
+        inner.scrollTop = state.inner[1];
+        outer.scrollLeft = state.outer[0];
+        outer.scrollTop = state.outer[1];
+        window.scrollTo(state.document[0], state.document[1]);
+      }, state);
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+    }
+
+    async function readPositions(page) {
+      return page.evaluate(() => ({
+        inner: [inner.scrollLeft, inner.scrollTop],
+        outer: [outer.scrollLeft, outer.scrollTop],
+        document: [scrollX, scrollY],
+      }));
+    }
+
+    function externalHeld(before, after) {
+      return (
+        before.outer.every((value, index) => after.outer[index] === value) &&
+        before.document.every((value, index) => after.document[index] === value)
+      );
+    }
+
+    async function readCssBaseline(page) {
+      return page.evaluate(() => ({
+        supported: CSS.supports('overscroll-behavior', 'contain'),
+        innerOverscroll: getComputedStyle(inner).overscrollBehavior,
+        rootOverflow: getComputedStyle(document.documentElement).overflow,
+        rootOverscroll: getComputedStyle(document.documentElement).overscrollBehavior,
+      }));
+    }
+
+    // Keep a single native clone per scenario so wheel transaction history is preserved.
+
     async function run(title, check) {
       await t.test(title, async (t) => {
         const page = await context.newPage();
@@ -620,87 +715,301 @@ for (const name of (process.env.PAGEHOLD_BROWSERS ?? 'chromium,webkit').split(',
         async (page, t) => {
           await page.evaluate(() => {
             document.body.style.minWidth = '5000px';
+            outer.style.padding = '20px';
             inner.firstElementChild.style.width = '1200px';
+            outer.lastElementChild.style.width = '1200px';
             window.scrollTo(400, 500);
             lock.lock(owner, outer);
             lock.lock(secondOwner, inner);
           });
-          const containment = await page.evaluate(() =>
-            CSS.supports('overscroll-behavior', 'contain'),
+          assert.deepEqual(
+            await page.evaluate(() => ({
+              inner: [
+                inner.scrollWidth > inner.clientWidth,
+                inner.scrollHeight > inner.clientHeight,
+              ],
+              outer: [
+                outer.scrollWidth > outer.clientWidth,
+                outer.scrollHeight > outer.clientHeight,
+              ],
+              document: [
+                document.documentElement.scrollWidth > innerWidth,
+                document.documentElement.scrollHeight > innerHeight,
+              ],
+            })),
+            { inner: [true, true], outer: [true, true], document: [true, true] },
           );
-          if (!containment)
-            t.diagnostic(
-              'Native nested containment is not asserted: this engine lacks overscroll-behavior.',
+          const limits = await page.evaluate(() => ({
+            inner: [inner.scrollWidth - inner.clientWidth, inner.scrollHeight - inner.clientHeight],
+            outer: [outer.scrollWidth - outer.clientWidth, outer.scrollHeight - outer.clientHeight],
+            document: [
+              document.documentElement.scrollWidth - innerWidth,
+              document.documentElement.scrollHeight - innerHeight,
+            ],
+          }));
+          await page.evaluate(() => {
+            window.lastWheelEvent = null;
+            document.addEventListener(
+              'wheel',
+              (event) => {
+                window.lastWheelEvent = event;
+              },
+              {
+                capture: true,
+                passive: true,
+              },
             );
-          await page.mouse.move(70, 70);
-          await page.mouse.wheel(120, 0);
-          await page.waitForFunction(() => inner.scrollLeft > 0);
-          await page.mouse.wheel(0, 120);
-          await page.waitForFunction(() => inner.scrollTop > 0);
-          for (const end of [false, true]) {
-            await page.evaluate((end) => {
-              inner.scrollTop = end ? inner.scrollHeight : 0;
-              inner.scrollLeft = end ? inner.scrollWidth : 0;
-              outer.scrollTop = 0;
-              outer.scrollLeft = 0;
-            }, end);
-            const before = await page.evaluate(() => [inner.scrollLeft, inner.scrollTop]);
-            await page.mouse.wheel(end ? 180 : -180, 0);
-            await page.mouse.wheel(0, end ? 180 : -180);
-            await page.waitForTimeout(150);
-            assert.deepEqual(
-              await page.evaluate(() => [inner.scrollLeft, inner.scrollTop]),
-              before,
-            );
-            if (containment)
-              assert.deepEqual(
-                await page.evaluate(() => [outer.scrollLeft, outer.scrollTop]),
-                [0, 0],
+          });
+          await t.test('native boundary containment', async (t) => {
+            const native = await clonePage(page);
+            const nativeCss = await readCssBaseline(native);
+            const actualCss = await readCssBaseline(page);
+            const boundaryCases = [
+              ['x', false, -180],
+              ['y', false, -180],
+              ['x', true, 180],
+              ['y', true, 180],
+            ];
+            const positions = [];
+            let nativeFailed = !nativeCss.supported;
+            const nativeBoundaryHeld = [];
+            try {
+              for (const target of [native, page]) {
+                await setScroll(target, { inner: [0, 0], outer: [0, 0], document: [400, 500] });
+                for (const [deltaX, deltaY, axis] of [
+                  [120, 0, 'x'],
+                  [0, 120, 'y'],
+                ]) {
+                  const index = axis === 'x' ? 0 : 1;
+                  const initial = await observeWheel(target, deltaX, deltaY);
+                  assert.equal(initial.before.hitInside, true);
+                  assert.equal(initial.after.wheelTarget.insideInner, true);
+                  assert.equal(initial.after.wheelTarget.defaultPrevented, false);
+                  assert.ok(initial.after.positions.inner[index] > 0);
+                  assert.ok(externalHeld(initial.before.positions, initial.after.positions));
+                }
+                for (const [axis, end, delta] of boundaryCases) {
+                  const index = axis === 'x' ? 0 : 1;
+                  const state = {
+                    inner: [
+                      axis === 'x' && end ? limits.inner[0] : 0,
+                      axis === 'y' && end ? limits.inner[1] : 0,
+                    ],
+                    outer: [axis === 'x' && delta < 0 ? 1 : 0, axis === 'y' && delta < 0 ? 1 : 0],
+                    document: [400, 500],
+                  };
+                  await setScroll(target, state);
+                  const before = await readPositions(target);
+                  assert.deepEqual(before, state);
+                  if (delta > 0) {
+                    assert.ok(before.outer[index] < limits.outer[index]);
+                    assert.ok(before.document[index] < limits.document[index]);
+                  } else {
+                    assert.ok(before.outer[index] > 0);
+                    assert.ok(before.document[index] > 0);
+                  }
+                  const result = await observeWheel(
+                    target,
+                    axis === 'x' ? delta : 0,
+                    axis === 'y' ? delta : 0,
+                  );
+                  assert.equal(result.before.hitInside, true);
+                  assert.equal(result.after.wheelTarget.insideInner, true);
+                  assert.equal(result.after.wheelTarget.defaultPrevented, false);
+                  assert.equal(result.after.positions.inner[index], before.inner[index]);
+                  const held = externalHeld(before, result.after.positions);
+                  if (target === page)
+                    assert.deepEqual(result.after.positions.document, before.document);
+                  if (target === native) nativeBoundaryHeld.push(held);
+                  else {
+                    const boundaryIndex = boundaryCases.findIndex(
+                      ([a, e]) => a === axis && e === end,
+                    );
+                    if (nativeCss.supported && nativeBoundaryHeld[boundaryIndex])
+                      assert.ok(
+                        held,
+                        'pagehold must contain a boundary wheel held by the native CSS baseline',
+                      );
+                  }
+                  positions.push({
+                    target: target === native ? 'native' : 'pagehold',
+                    axis,
+                    end,
+                    before,
+                    after: result.after.positions,
+                    held,
+                  });
+                }
+                if (target === native && nativeBoundaryHeld.some((held) => !held))
+                  nativeFailed = true;
+              }
+            } finally {
+              await native.close();
+            }
+            if (nativeFailed) {
+              t.diagnostic(
+                `Native CSS containment baseline and pagehold positions: ${JSON.stringify({ nativeCss, actualCss, positions })}`,
               );
-            assert.deepEqual(await page.evaluate(() => [scrollX, scrollY]), [400, 500]);
-          }
+              t.skip('The native CSS baseline did not contain every boundary wheel.');
+            }
+          });
           await page.mouse.move(400, 180);
+          const beforeOutside = await page.evaluate(() => ({
+            inner: [inner.scrollLeft, inner.scrollTop],
+            outer: [outer.scrollLeft, outer.scrollTop],
+            other: [other.scrollLeft, other.scrollTop],
+            document: [scrollX, scrollY],
+          }));
           await page.mouse.wheel(0, 180);
           await page.waitForTimeout(150);
-          assert.equal(await page.evaluate(() => other.scrollTop), 0);
+          assert.deepEqual(
+            await page.evaluate(() => ({
+              inner: [inner.scrollLeft, inner.scrollTop],
+              outer: [outer.scrollLeft, outer.scrollTop],
+              other: [other.scrollLeft, other.scrollTop],
+              document: [scrollX, scrollY],
+            })),
+            beforeOutside,
+          );
         },
       );
 
       await run(
         'short, long and dynamically resized areas keep the background in place',
-        async (page) => {
+        async (page, t) => {
           await page.evaluate(() => {
-            window.scrollTo(0, 500);
-            outer.replaceChildren(inner);
-            outer.style.height = 'auto';
-            outer.style.maxHeight = '260px';
+            document.body.style.minWidth = '5000px';
+            window.scrollTo(400, 500);
+            outer.style.height = '120px';
+            outer.style.padding = '20px';
+            outer.style.maxHeight = 'none';
             inner.style.height = 'auto';
             inner.style.maxHeight = '100px';
+            outer.lastElementChild.style.width = '1200px';
             lock.lock(owner, outer);
           });
-          await page.mouse.move(70, 70);
-          for (const height of ['60px', '1200px', '60px', '1200px']) {
-            await page.evaluate((height) => {
-              inner.firstElementChild.style.height = height;
-            }, height);
-            const short = height === '60px';
-            assert.equal(
-              await page.evaluate(() => inner.scrollHeight > inner.clientHeight),
-              !short,
+          assert.deepEqual(
+            await page.evaluate(() => ({
+              outer: [
+                outer.scrollWidth > outer.clientWidth,
+                outer.scrollHeight > outer.clientHeight,
+              ],
+              document: [
+                document.documentElement.scrollWidth > innerWidth,
+                document.documentElement.scrollHeight > innerHeight,
+              ],
+            })),
+            { outer: [true, true], document: [true, true] },
+          );
+          await page.evaluate(() => {
+            window.lastWheelEvent = null;
+            document.addEventListener(
+              'wheel',
+              (event) => {
+                window.lastWheelEvent = event;
+              },
+              { capture: true, passive: true },
             );
-            await page.mouse.wheel(0, 180);
-            if (!short) await page.waitForFunction(() => inner.scrollTop > 0);
-            await page.waitForTimeout(150);
-            assert.equal(await page.evaluate(() => scrollY), 500);
-            assert.equal(await page.evaluate(() => outer.scrollTop), 0);
-            if (short) assert.equal(await page.evaluate(() => inner.scrollTop), 0);
-            await page.evaluate(() => {
-              inner.scrollTop = 0;
-            });
-            await page.mouse.wheel(0, -180);
-            await page.waitForTimeout(150);
-            assert.equal(await page.evaluate(() => scrollY), 500);
-          }
+          });
+          await t.test('native containment while content changes', async (t) => {
+            const native = await clonePage(page);
+            const nativeCss = await readCssBaseline(native);
+            const actualCss = await readCssBaseline(page);
+            let nativeFailed = !nativeCss.supported;
+            let nativeLongUnavailable = false;
+            const nativeResults = [];
+            const positions = [];
+            try {
+              for (const target of [native, page]) {
+                await setScroll(target, { inner: [0, 0], outer: [0, 1], document: [400, 500] });
+                let inputIndex = 0;
+                for (const height of ['60px', '1200px', '60px', '1200px']) {
+                  await target.evaluate((height) => {
+                    inner.firstElementChild.style.height = height;
+                  }, height);
+                  const short = height === '60px';
+                  assert.equal(
+                    await target.evaluate(() => inner.scrollHeight > inner.clientHeight),
+                    !short,
+                  );
+                  for (const [direction, deltaY] of [
+                    ['down', 180],
+                    ['up', -180],
+                  ]) {
+                    const state = await target.evaluate(() => ({
+                      inner: [0, 0],
+                      outer: [0, 1],
+                      document: [scrollX, scrollY],
+                    }));
+                    await setScroll(target, state);
+                    const before = await readPositions(target);
+                    assert.deepEqual(before, state);
+                    const room = await target.evaluate(() => ({
+                      outer: [
+                        outer.scrollWidth - outer.clientWidth,
+                        outer.scrollHeight - outer.clientHeight,
+                      ],
+                      document: [
+                        document.documentElement.scrollWidth - innerWidth,
+                        document.documentElement.scrollHeight - innerHeight,
+                      ],
+                    }));
+                    if (deltaY > 0) {
+                      assert.ok(before.outer[1] < room.outer[1]);
+                      assert.ok(before.document[1] < room.document[1]);
+                    } else {
+                      assert.ok(before.outer[1] > 0);
+                      assert.ok(before.document[1] > 0);
+                    }
+                    const result = await observeWheel(target, 0, deltaY);
+                    assert.equal(result.before.hitInside, true);
+                    assert.equal(result.after.wheelTarget.insideInner, true);
+                    assert.equal(result.after.wheelTarget.defaultPrevented, false);
+                    const held = externalHeld(before, result.after.positions);
+                    if (target === page)
+                      assert.deepEqual(result.after.positions.document, before.document);
+                    if (target === native) {
+                      if (!held) nativeFailed = true;
+                      nativeResults.push({
+                        held,
+                        innerMoved: result.after.positions.inner[1] > before.inner[1],
+                      });
+                      if (!short && direction === 'down' && !nativeResults[inputIndex].innerMoved)
+                        nativeLongUnavailable = true;
+                    } else {
+                      if (short) assert.equal(result.after.positions.inner[1], 0);
+                      if (!short && direction === 'down' && nativeResults[inputIndex].innerMoved)
+                        assert.ok(result.after.positions.inner[1] > 0);
+                      if (nativeCss.supported && nativeResults[inputIndex].held)
+                        assert.ok(
+                          held,
+                          'pagehold must contain wheels held by the native CSS baseline',
+                        );
+                    }
+                    positions.push({
+                      target: target === native ? 'native' : 'pagehold',
+                      height,
+                      direction,
+                      before,
+                      after: result.after.positions,
+                      held,
+                    });
+                    inputIndex += 1;
+                  }
+                }
+              }
+            } finally {
+              await native.close();
+            }
+            if (nativeFailed || nativeLongUnavailable) {
+              t.diagnostic(
+                `Native CSS containment baseline and pagehold positions: ${JSON.stringify({ nativeCss, actualCss, nativeLongUnavailable, positions })}`,
+              );
+              t.skip(
+                'The native CSS baseline was unsupported, failed containment, or did not scroll long content in this sequence.',
+              );
+            }
+          });
         },
       );
 

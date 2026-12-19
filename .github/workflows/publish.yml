@@ -9,11 +9,57 @@ permissions:
   id-token: write
 
 jobs:
-  publish:
-    if: github.event.release.prerelease
+  validate:
+    outputs:
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: Validate release
+        id: release
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync, readFileSync } from 'node:fs';
+
+          const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+          const tag = process.env.RELEASE_TAG;
+          assert.ok(['true', 'false'].includes(process.env.RELEASE_PRERELEASE), 'GitHub prerelease flag must be boolean');
+          const prerelease = process.env.RELEASE_PRERELEASE === 'true';
+          const semver = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-dev\.(0|[1-9]\d*))?$/;
+          assert.match(version, semver, 'package.json version must be X.Y.Z or X.Y.Z-dev.N');
+          assert.equal(tag, `v${version}`, 'release tag must match package.json version');
+
+          const isDev = version.includes('-dev.');
+          assert.equal(prerelease, isDev, 'GitHub prerelease flag must match the package version');
+          const tagCommit = execFileSync('git', ['rev-parse', `refs/tags/${tag}^{commit}`], { encoding: 'utf8' }).trim();
+          const headCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+          assert.equal(tagCommit, headCommit, 'release tag must point to the commit being verified');
+          console.log(`Validated ${version}; npm dist-tag: ${isDev ? 'dev' : 'latest'}`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `dist_tag=${isDev ? 'dev' : 'latest'}\n`);
+          NODE
+
+  verify:
+    needs: validate
+    uses: ./.github/workflows/verify.yml
+
+  publish:
+    needs: [validate, verify]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -21,16 +67,7 @@ jobs:
           cache: npm
       - run: npm install -g npm@11.16.0
       - run: npm ci
-      - run: npm run verify
-      - name: Validate prerelease tag
+      - name: Publish with npm Trusted Publishing
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: |
-          node --input-type=module <<'NODE'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
-          assert.match(version, /^\d+\.\d+\.\d+-dev\.\d+$/);
-          assert.equal(process.env.RELEASE_TAG, `v${version}`);
-          NODE
-      - run: npm publish --provenance --access public --tag dev
+          NPM_DIST_TAG: ${{ needs.validate.outputs.dist_tag }}
+        run: npm publish --provenance --access public --tag "$NPM_DIST_TAG"
