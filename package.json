@@ -1,6 +1,6 @@
 {
   "name": "pagehold",
-  "version": "0.1.0-dev.2",
+  "version": "1.0.0",
   "description": "Minimal CSS-first scroll lock for modern browsers with native scrolling and independent lock owners.",
   "type": "module",
   "sideEffects": false,
