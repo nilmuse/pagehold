@@ -2,7 +2,7 @@
 
 ## Commitment
 
-Nilmuse projects are committed to providing a welcoming, respectful,
+nilmuse projects are committed to providing a welcoming, respectful,
 and inclusive environment for everyone, free from harassment and
 discrimination.
 

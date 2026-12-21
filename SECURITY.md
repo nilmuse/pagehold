@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes primarily target the latest stable release of each Nilmuse
+Security fixes primarily target the latest stable release of each nilmuse
 package. Fixes for older versions and prereleases are considered on a
 case-by-case basis.
 
