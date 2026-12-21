@@ -1,6 +1,6 @@
 # Contributing
 
-Contributions to Nilmuse projects are welcome, including bug reports,
+Contributions to nilmuse projects are welcome, including bug reports,
 feature suggestions, documentation improvements, and code changes.
 
 ## Reporting Issues
