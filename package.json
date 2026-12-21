@@ -1,7 +1,7 @@
 {
   "name": "pagehold",
-  "version": "1.0.0",
-  "description": "Minimal CSS-first scroll lock for modern browsers with native scrolling and independent lock owners.",
+  "version": "1.0.1",
+  "description": "CSS-first scroll lock for dialogs and drawers with native scrolling and independent lock owners.",
   "type": "module",
   "sideEffects": false,
   "packageManager": "npm@11.16.0",
@@ -31,21 +31,18 @@
   "files": ["dist", "README.md", "LICENSE"],
   "publishConfig": { "access": "public" },
   "keywords": [
-    "scroll",
     "scroll-lock",
     "scrolllock",
     "body-scroll-lock",
-    "page-scroll-lock",
+    "body scroll lock",
     "prevent-scroll",
     "disable-scroll",
-    "scroll-blocking",
+    "page-scroll-lock",
     "native-scroll",
-    "overscroll",
     "scroll-chaining",
+    "overscroll",
     "modal",
-    "dialog",
-    "drawer",
-    "overlay"
+    "drawer"
   ],
   "repository": {
     "type": "git",
@@ -53,7 +50,7 @@
   },
   "homepage": "https://github.com/nilmuse/pagehold#readme",
   "bugs": { "url": "https://github.com/nilmuse/pagehold/issues" },
-  "author": "Maxim <m@nilmuse.com>",
+  "author": "Max Gordeev <m@nilmuse.com>",
   "license": "MIT",
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.3",
