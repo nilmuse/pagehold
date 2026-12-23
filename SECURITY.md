@@ -13,7 +13,7 @@ release before reporting it.
 
 Please report suspected security vulnerabilities privately using GitHub's
 private vulnerability reporting feature in the affected repository, if
-available, or by emailing Max Gordeev (nilmuse) at
+available, or by emailing Max Efremov (nilmuse) at
 [m@nilmuse.com](mailto:m@nilmuse.com).
 
 Include the following information, where applicable:
