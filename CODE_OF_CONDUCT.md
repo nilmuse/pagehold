@@ -37,7 +37,7 @@ the project.
 ## Reporting
 
 Violations may be reported privately to the project maintainer,
-Max Gordeev (nilmuse), at [m@nilmuse.com](mailto:m@nilmuse.com).
+Max Efremov (nilmuse), at [m@nilmuse.com](mailto:m@nilmuse.com).
 
 Reports should include a description of the incident and relevant links
 or supporting information, where available.
